@@ -1,0 +1,11 @@
+{
+  "settings.ollama_base_url.label": "Ollama Backend URL",
+  "settings.ollama_base_url.description": "By default the Ollama server points to poort 11434 to recieve and send messages from.",
+  "settings.persona_file.label": "Chat with a personalized prompt.",
+  "settings.persona_file.description": "You can optionally add a prompt or a personalilty to your desktop assistant",
+  "settings.label.label": "Widget label",
+  "settings.label.description": "Text shown on the bar",
+  "settings.glyph.label": "Widget glyph",
+  "settings.glyph.description": "Bar shortcut glyph",
+  "settings.show_glyph.label": "show glyph"
+}
