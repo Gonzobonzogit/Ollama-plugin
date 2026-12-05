@@ -1,5 +1,5 @@
 --------------------------------------------------------------------------
---- local variables
+--- Ollama Chat Plugin
 --------------------------------------------------------------------------
 local MAX_PERSONA_BYTES = 64 * 1024
 
@@ -7,13 +7,12 @@ local models = {}
 local selectedIndex = 0
 local modelsLoading = false
 
-
-local status = ""
 local messages = {}
+local status = ""
 
 local startText = ""
 local inputRev = 0
-local scrollRevision = 0 
+local scrollRevision = 0
 local busy = false
 
 local persona = nil
@@ -22,14 +21,10 @@ local personaNote = ""
 local render
 local sendMessage
 
-
-function onClick()
-	noctalia.togglePanel("gonzobonzogit/ollama-chat:drawer")
-end
-
 --------------------------------------------------------------------------
---- Helper functions
+--- String and JSON helpers
 --------------------------------------------------------------------------
+
 local function trim(s)
 	s = tostring(s or "")
 	s = string.gsub(s, "^%s+", "")
@@ -40,10 +35,10 @@ end
 local function shortText(s, maxLen)
 	s = trim(tostring(s or ""))
 	maxLen = maxLen or 240
-	if #s <= maxLen then 
+	if #s <= maxLen then
 		return s
 	end
-	return string.sub(s, 1, maxLen) .. " ..."
+	return string.sub(s, 1, maxLen) .. "..."
 end
 
 local function decodeJson(body)
@@ -53,15 +48,15 @@ local function decodeJson(body)
 
 	local ok, data, err = pcall(function()
 		return noctalia.json.decode(body)
-  end)
+	end)
 
-  if not ok then
-  	return nil, tostring(data)
-  end
-  if data == nil then
-  	return nil, err or "Invalid JSON"
-  end
-  return data
+	if not ok then
+		return nil, tostring(data)
+	end
+	if data == nil then
+		return nil, err or "invalid JSON"
+	end
+	return data
 end
 
 local function encodeJson(value)
@@ -69,32 +64,34 @@ local function encodeJson(value)
 		return noctalia.json.encode(value)
 	end)
 
-	if not ok then 
+	if not ok then
 		return nil, tostring(encoded)
-	end 
-	if encoded == nil then 
+	end
+	if encoded == nil then
 		return nil, err or "could not encode JSON"
 	end
 	return encoded
 end
 
+--------------------------------------------------------------------------
+--- Ollama endpoint helpers
+--------------------------------------------------------------------------
+
 local function stripTrailingSlashes(url)
 	return (string.gsub(url, "/+$", ""))
 end
 
-
-
-local function baseUrl()
+local function configuredBaseUrl()
 	local url = trim(noctalia.getConfig("ollama_base_url") or "")
-	if url == "" then 
+	if url == "" then
 		url = "http://127.0.0.1:11434"
 	end
 	return stripTrailingSlashes(url)
 end
 
 local function apiRoot()
-	local root = baseUrl()
-	if string.find(root, "/api$") then 
+	local root = configuredBaseUrl()
+	if string.find(root, "/api$") then
 		return root
 	end
 	return root .. "/api"
@@ -105,7 +102,7 @@ local function endpoint(path)
 end
 
 local function isDirectCloud()
-	local lower = string.lower(baseUrl())
+	local lower = string.lower(configuredBaseUrl())
 	return string.find(lower, "https://ollama.com", 1, true) ~= nil
 end
 
@@ -113,23 +110,18 @@ local function apiKey()
 	return trim(noctalia.getConfig("api_key") or "")
 end
 
-
 local function requestHeaders(includeContentType)
-	local headers = {
-		"Accept: application/json",
-	}
+	local headers = { ["Accept"] = "application/json" }
 
-	if includeContentType then 
-		table.insert(headers, "Content-Type: application/json")
+	if includeContentType then
+		headers["Content-Type"] = "application/json"
 	end
-
 	if isDirectCloud() then
 		local key = apiKey()
 		if key ~= "" then
-			table.insert(headers, "Authorization: Bearer " .. key)
+			headers["Authorization"] = "Bearer " .. key
 		end
 	end
-
 	return headers
 end
 
@@ -149,17 +141,15 @@ local function responseError(res)
 		return statusText .. ": " .. shortText(decodeErr)
 	end
 
-	if res.ok then 
-		return statusText .. ":response missing expected fields"
+	if res.ok then
+		return statusText .. ": response missing expected fields"
 	end
 
 	return statusText
 end
 
-
-local function fileName(path)
-	return string.match(path, "[^/]+$") or path
-end
+--------------------------------------------------------------------------
+--- Persona file helpers
 
 local function extension(path)
 	local ext = string.match(path, "%.[^./]+$")
@@ -178,10 +168,10 @@ local function personaFromText(path, text)
 	if type(data) ~= "table" then
 		return nil, "persona JSON root is not an object"
 	end
-	 
-	for _, field in ipairs({ "system", "prompt", "persona", "decription" }) do
+
+	for _, field in ipairs({ "system", "prompt", "persona", "description" }) do
 		local value = data[field]
-		if type(value) == "string" and trim(value) ~= "" then 
+		if type(value) == "string" and trim(value) ~= "" then
 			return trim(value), nil
 		end
 	end
@@ -203,19 +193,17 @@ local function loadPersona()
 	local started = noctalia.readFileAsync(path, function(contents, err)
 		if contents == nil then
 			persona = nil
-			personaNote = "Invalid persona file: " .. shortText(err or "unknown error")
+			personaNote = "Persona file could not be read: " .. shortText(err or "unknown error")
 			render()
 			return
 		end
 
 		if #contents > MAX_PERSONA_BYTES then
 			persona = nil
-			personaNote: "Persona file is too large; maximum size is 64KiB."
+			personaNote = "Persona file is too large; maximum is 64 KiB."
 			render()
 			return
 		end
-
-
 
 		local personaText, parseErr = personaFromText(path, contents)
 		if personaText == nil then
@@ -237,20 +225,23 @@ local function loadPersona()
 		render()
 	end)
 
-
 	if not started then
 		persona = nil
-		personaNote = "⚠ Couldn't start reading the persona file"
+		personaNote = "Could not start reading the persona file"
 		render()
 	end
 end
+
+--------------------------------------------------------------------------
+--- Model and message helpers
+--------------------------------------------------------------------------
 
 local function clampSelectedIndex()
 	if #models == 0 then
 		selectedIndex = 0
 		return
 	end
-	if selectedIndex < 0 then 
+	if selectedIndex < 0 then
 		selectedIndex = 0
 	end
 	if selectedIndex > (#models - 1) then
@@ -264,7 +255,6 @@ local function currentModel()
 	end
 	return models[selectedIndex + 1]
 end
-
 
 local function clearChat()
 	messages = {}
@@ -303,10 +293,6 @@ local function requestMessages()
 	return out
 end
 
-
-
-
-
 local function messageRow(i, msg)
 	local who = "Model"
 	if msg.role == "user" then
@@ -321,20 +307,26 @@ local function messageRow(i, msg)
 	else
 		contentControl = ui.label({ text = msg.content })
 	end
+	if msg.role == "assistant" and msg.displayModel ~= "System" then
+		contentControl = ui.markdown({ text = msg.content })
+	else
+		contentControl = ui.label({ text = msg.content })
+	end
 
-	return ui.column({ key = "msg-" .. i, gap = 2 , align = "stretched"}, {
+	return ui.column({ key = "msg-" .. i, gap = 2, align = "stretch" }, {
 		ui.label({
 			text = who,
 			fontWeight = "bold",
 			color = "primary",
 		}),
 		contentControl,
-	 })
+	})
 end
 
----------------------------------------------------------------------------
---- Network Operation handlers
----------------------------------------------------------------------------
+--------------------------------------------------------------------------
+--- Network operations
+--------------------------------------------------------------------------
+
 local function loadModels()
 	if modelsLoading then
 		return
@@ -343,7 +335,7 @@ local function loadModels()
 	local previousModel = currentModel()
 
 	modelsLoading = true
-	status = "Loading Models..."
+	status = "Loading models..."
 	render()
 
 	local accepted = noctalia.http({
@@ -351,89 +343,94 @@ local function loadModels()
 		method = "GET",
 		headers = requestHeaders(false),
 	}, function(res)
-			modelsLoading = false 
+		modelsLoading = false
 
-		if type(res) ~= "table" or not res.ok then 
+		if type(res) ~= "table" or not res.ok then
 			status = "Could not load models: " .. responseError(res)
 			render()
 			return
-	end
+		end
 
-	local data, err = decodeJson(res.body or "")
-	if not data or type(data.models) ~= "table" then
-		status = "Invalid /api/tags response: " .. shortText(err or missing models array)
-		render()
-		return
-	end
+		local data, err = decodeJson(res.body or "")
+		if not data or type(data.models) ~= "table" then
+			status = "Invalid /api/tags response: " .. shortText(err or "missing models array")
+			render()
+			return
+		end
 
-	local newModels = {}
-	for _, m in ipairs(data.models) do
-		if type(m) == "table" then
-			local name = m.name or m.model
-			if type(name)  == "string" and name ~= "" then 
-				table.insert(newModels, name)
+		local newModels = {}
+		for _, m in ipairs(data.models) do
+			if type(m) == "table" then
+				local name = m.name or m.model
+				if type(name) == "string" and name ~= "" then
+					table.insert(newModels, name)
+				end
 			end
 		end
-	end
 
-	table.sort(newModels)
-	models = newModels
-	selectedIndex = 0
+		table.sort(newModels)
+		models = newModels
+		selectedIndex = 0
 
-	if previousModel then
-		for i, name in ipairs(models) do
-			if name == previousModel then
-				selectedIndex = i - 1
-				break
+		if previousModel then
+			for i, name in ipairs(models) do
+				if name == previousModel then
+					selectedIndex = i - 1
+					break
+				end
 			end
 		end
-	end
 
-	clampSelectedIndex()
+		clampSelectedIndex()
 
-	if #models == 0 then
-		if isDirectCloud() then
-			status = "No cloud models found."
+		if #models == 0 then
+			if isDirectCloud() then
+				status = "No cloud models found."
+			else
+				status = "No local models found. Use 'ollama pull <model>' in a terminal."
+			end
+		elseif isDirectCloud() and apiKey() == "" then
+			status = "Cloud API mode: set an API key in plugin settings before sending."
 		else
-			status = "No local models found."
+			status = ""
 		end
-	elseif isDirectCloud() and apiKey() == "" then
-		status = "Cloud API mode: set an API key in the plugin settings."
-	else
-		status = ""
-	end
 
-	render()
-end)
-if not accepted then
+		render()
+	end)
+
+	if not accepted then
 		modelsLoading = false
-		status = "Could not start model list request"
+		status = "Could not start model list request."
 		render()
 	end
 end
-
 
 sendMessage = function()
 	local text = trim(startText)
 	local model = currentModel()
 
 	if text == "" or busy or model == nil then
-		return 
+		return
 	end
 
 	if isDirectCloud() and apiKey() == "" then
-		table.insert(messages,{
-		role = "assistant",
-		content = "Error: Ollama cloud API requires an API key in plugin settings.",
-		displayModel = "System",
-	})
+		table.insert(messages, {
+			role = "assistant",
+			content = "Error: Ollama Cloud API requires an API key in plugin settings.",
+			displayModel = "System",
+		})
 		scrollRevision = scrollRevision + 1
 		render()
 		return
 	end
 
+	table.insert(messages, {
+		role = "user",
+		content = text,
+	})
+
 	local payload = {
-		model = model
+		model = model,
 		messages = requestMessages(),
 		stream = false,
 	}
@@ -450,13 +447,9 @@ sendMessage = function()
 		return
 	end
 
-	table.insert(messages,  {
-		role = "user",
-		content = text,
-	})
 	startText = ""
 	inputRev = inputRev + 1
-	scrollRevision = scrollRevision +1
+	scrollRevision = scrollRevision + 1
 	busy = true
 	status = ""
 	render()
@@ -467,45 +460,56 @@ sendMessage = function()
 		headers = requestHeaders(true),
 		body = body,
 	}, function(res)
-			busy = false
+		busy = false
 
 		local data = decodeJson(res.body or "")
-		if type(res) == "table"
-				and res.ok
-				and data
-				and type(data.message) == "table"
-				and type(data.message.content) == "string"
-		then
+
+		local replyText = nil
+		if data and type(data.message) == "table" and type(data.message.content) == "string" then
+			replyText = data.message.content
+		end
+
+		if type(res) == "table" and res.ok and replyText ~= nil and trim(replyText) ~= "" then
 			table.insert(messages, {
 				role = "assistant",
-				content = data.message.content,
+				content = replyText,
 				displayModel = data.model or model,
 			})
-				status = ""
-			else
-				table.insert(messages, {
-					role = "assistant",
-					content = "Error: " .. responseError(res),
-					displayModel = "System",
-				})
-				status = "Last request failed."
-			end)
-		
-			if not accepted then
-				busy = false
-				table.insert(messages, {
-					role = "assistant",
-					content = "Error: could not start chat request.",
-					displayModel = "System",
-				})
-				scrollRevision = scrollRevision + 1
-				render()
+			status = ""
+		else
+			local reason = responseError(res)
+			if type(res) == "table" and res.ok and (replyText == nil or trim(replyText) == "") then
+				reason = "HTTP " .. tostring(res.status or "unknown")
 			end
+
+			table.insert(messages, {
+				role = "assistant",
+				content = "Error: " .. responseError(res),
+				displayModel = "System",
+			})
+			status = "Last request failed."
+		end
+
+		scrollRevision = scrollRevision + 1
+		render()
+	end)
+
+	if not accepted then
+		busy = false
+		table.insert(messages, {
+			role = "assistant",
+			content = "Error: could not start chat request.",
+			displayModel = "System",
+		})
+		scrollRevision = scrollRevision + 1
+		render()
+	end
 end
 
 --------------------------------------------------------------------------
---- Ui Creation
+--- UI building
 --------------------------------------------------------------------------
+
 local function headerArea()
 	local children = {
 		ui.label({
@@ -517,57 +521,71 @@ local function headerArea()
 	}
 
 	if #models == 0 then
-		table.insert(children, ui.label({
-			text = status ~= "" and status or "No models available.",
-			color = "on_surface/0.6",
-		}))
+		table.insert(
+			children,
+			ui.label({
+				text = status ~= "" and status or "No models available.",
+				color = "on_surface/0.6",
+			})
+		)
 	else
-		table.insert(children, ui.select({
-			key = "model-selector",
-			options = models,
-			selectedIndex = selectedIndex,
-			placeholder = "Choose a model",
-			flexGrow = 1,
-			onChange = function(index, _text)
-				selectedIndex = tonumber(index) or 0
-				clampSelectedIndex()
-				clearChat()
-			end,
-		}))
+		table.insert(
+			children,
+			ui.select({
+				key = "model-selector",
+				options = models,
+				selectedIndex = selectedIndex,
+				placeholder = "Choose a model",
+				flexGrow = 1,
+				onChange = function(index, _text)
+					selectedIndex = tonumber(index) or 0
+					clampSelectedIndex()
+					clearChat()
+				end,
+			})
+		)
 	end
 
 	if #models > 0 and status ~= "" then
-		table.insert(children, ui.label({
-			text = status,
-			color = "on_surface/0.6",
-		}))
+		table.insert(
+			children,
+			ui.label({
+				text = status,
+				color = "on_surface/0.6",
+			})
+		)
 	end
 
 	if personaNote ~= "" then
-		table.insert(children, ui.label({
-			key = "persona-note",
-			text = personaNote,
-			color = "on_surface/0.6"
-		}))
+		table.insert(
+			children,
+			ui.label({
+				key = "persona-note",
+				text = personaNote,
+				color = "on_surface/0.6",
+			})
+		)
 	end
-	
+
 	return ui.column({
 		key = "header",
 		gap = 6,
 		align = "stretch",
 	}, children)
 end
-	
 
 local function chatArea()
 	local rows = {}
 
 	if #messages == 0 then
-		table.insert(rows, ui.label({
-			key = "empty-chat",
-			text = "Type to start chatting.",
-			color = "on_surface/0.6",
-		}))
+		table.insert(
+			rows,
+			ui.label({
+				key = "empty-chat",
+				text = "Type to start chatting.",
+				color = "on_surface/0.6",
+			})
+		)
 	end
 
 	for i, msg in ipairs(messages) do
@@ -575,11 +593,14 @@ local function chatArea()
 	end
 
 	if busy then
-		table.insert(rows, ui.label({
-			key = "thinking",
-			text = "Thinking...",
-			color = "on_surface/0.6",
-		}))
+		table.insert(
+			rows,
+			ui.label({
+				key = "thinking",
+				text = "Thinking...",
+				color = "on_surface/0.6",
+			})
+		)
 	end
 
 	return ui.scroll({
@@ -679,5 +700,4 @@ function onOpen(_context)
 	end
 end
 
-function onClose()
-end
+function onClose() end
